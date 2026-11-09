@@ -3,9 +3,11 @@
 // Heave is read from NMEA 2000 PGN 127252 on the server's raw N2K stream
 // (N2KAnalyzerOut), because @signalk/n2k-signalk does not map that PGN to
 // environment.heave yet. Samples are kept for a rolling window and analysed
-// every update interval; see sea-state.js for the method.
+// every update interval; see sea-state.js for the method. If the sensor is
+// off the boat's centre, attitude (PGN 127257) from the same sensor is used
+// to take out the motion its position adds.
 
-const { analyze } = require('./sea-state')
+const { analyze, correctLeverArm } = require('./sea-state')
 
 // Display categories: without one the server falls back to the SI unit's
 // default, which shows heights in nautical miles and periods in hours.
@@ -47,6 +49,7 @@ module.exports = function (app) {
   let onN2K
   let timer
   let samples = []
+  let attitude = []
 
   plugin.schema = {
     type: 'object',
@@ -84,6 +87,19 @@ module.exports = function (app) {
         title: 'Longest wave period counted (seconds)',
         description: 'Heave drift sits at 30 s and longer; keep this below that',
         default: 20
+      },
+      sensorForward: {
+        type: 'number',
+        title: 'Sensor position forward of the centre of motion (m)',
+        description:
+          'Negative if aft. With the offsets set, roll and pitch from the same sensor are used to remove the motion its position adds. Leave both at 0 to use heave as reported.',
+        default: 0
+      },
+      sensorStarboard: {
+        type: 'number',
+        title: 'Sensor position to starboard of the centreline (m)',
+        description: 'Negative if to port',
+        default: 0
       }
     }
   }
@@ -93,7 +109,10 @@ module.exports = function (app) {
     const minSec = (options.minMinutes || 10) * 60
     const updateMs = (options.updateSeconds || 60) * 1000
     let source = options.source ? String(options.source) : undefined
+    const lever = { forward: options.sensorForward || 0, starboard: options.sensorStarboard || 0 }
+    const useAttitude = Boolean(lever.forward || lever.starboard)
     samples = []
+    attitude = []
 
     const canNameOf = (src) => {
       for (const provider of Object.values(app.signalk.sources || {})) {
@@ -103,6 +122,16 @@ module.exports = function (app) {
     }
 
     onN2K = (n2k) => {
+      if (n2k.pgn === 127257 && useAttitude && source) {
+        if (String(n2k.src) !== source && canNameOf(n2k.src) !== source) return
+        const pitch = n2k.fields?.pitch ?? n2k.fields?.Pitch
+        const roll = n2k.fields?.roll ?? n2k.fields?.Roll
+        if (typeof pitch !== 'number' || typeof roll !== 'number') return
+        const t = (n2k.timestamp ? Date.parse(n2k.timestamp) : Date.now()) / 1000
+        if (attitude.length && t <= attitude[attitude.length - 1].t) return
+        attitude.push({ t, pitch, roll })
+        return
+      }
       if (n2k.pgn !== 127252) return
       const heave = n2k.fields?.heave ?? n2k.fields?.Heave
       if (typeof heave !== 'number') return
@@ -133,6 +162,7 @@ module.exports = function (app) {
       const last = samples[samples.length - 1]
       if (!last || now - last.t > 10) {
         samples = []
+        attitude = []
         app.setPluginStatus('Waiting for heave (PGN 127252)')
         return
       }
@@ -143,7 +173,17 @@ module.exports = function (app) {
         app.setPluginStatus(`Collecting heave from ${source}: ${Math.floor(span / 60)} of ${minSec / 60} min`)
         return
       }
-      const r = analyze(samples, { minPeriod: options.minPeriod, maxPeriod: options.maxPeriod })
+      let heave = samples
+      if (useAttitude) {
+        const acut = attitude.findIndex((a) => a.t >= samples[0].t - 1)
+        attitude = acut >= 0 ? attitude.slice(acut) : []
+        heave = correctLeverArm(samples, attitude, lever)
+        if (heave.length < samples.length / 2) {
+          app.setPluginStatus(`Waiting for attitude (PGN 127257) from ${source} to correct for sensor position`)
+          return
+        }
+      }
+      const r = analyze(heave, { minPeriod: options.minPeriod, maxPeriod: options.maxPeriod })
       if (!r) return
       app.handleMessage(plugin.id, {
         updates: [
@@ -157,7 +197,8 @@ module.exports = function (app) {
       app.setPluginStatus(
         `Hs ${r.significantHeight.toFixed(2)} m, Tp ${r.peakPeriod.toFixed(1)} s, ` +
           `Tz ${r.meanPeriod.toFixed(1)} s, Hmax ${r.maxHeight?.toFixed(2)} m ` +
-          `(${Math.round(r.duration / 60)} min, ${r.waveCount} waves)`
+          `(${Math.round(r.duration / 60)} min, ${r.waveCount} waves` +
+          `${useAttitude ? ', corrected for sensor position' : ''})`
       )
     }
     timer = setInterval(update, updateMs)
@@ -170,6 +211,7 @@ module.exports = function (app) {
     onN2K = undefined
     timer = undefined
     samples = []
+    attitude = []
   }
 
   return plugin

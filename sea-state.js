@@ -203,4 +203,42 @@ function analyze(samples, opts = {}) {
   }
 }
 
-module.exports = { analyze, resample, welch, bandpass, fft }
+// Moves heave from the sensor to the boat's centre of motion.
+//
+// A sensor mounted away from the centre rises and falls as the boat pitches
+// and rolls, on top of the wave motion. For a sensor `forward` metres ahead
+// of and `starboard` metres to starboard of the centre, that extra rise is
+//   forward·sin(pitch) − starboard·sin(roll)
+// with heave positive up, pitch positive bow up and roll positive to
+// starboard (the N2K and Signal K conventions). On swell much longer than
+// the boat this is small; in short steep seas it can be a large part of the
+// measured heave.
+//
+// attitude: [{ t, pitch, roll }] in time order. Heave samples with no
+// attitude within maxGap seconds are dropped.
+function correctLeverArm(heave, attitude, { forward = 0, starboard = 0, maxGap = 0.5 } = {}) {
+  if (!forward && !starboard) return heave
+  const out = []
+  let j = 0
+  for (const s of heave) {
+    while (j + 1 < attitude.length && attitude[j + 1].t <= s.t) j++
+    const a = attitude[j]
+    const b = attitude[j + 1]
+    let pitch
+    let roll
+    if (a && b && a.t <= s.t && b.t - a.t <= maxGap) {
+      const w = b.t === a.t ? 0 : (s.t - a.t) / (b.t - a.t)
+      pitch = a.pitch + w * (b.pitch - a.pitch)
+      roll = a.roll + w * (b.roll - a.roll)
+    } else {
+      const near = [a, b].filter((x) => x && Math.abs(x.t - s.t) <= maxGap)
+      if (!near.length) continue
+      near.sort((x, y) => Math.abs(x.t - s.t) - Math.abs(y.t - s.t))
+      ;({ pitch, roll } = near[0])
+    }
+    out.push({ t: s.t, h: s.h - forward * Math.sin(pitch) + starboard * Math.sin(roll) })
+  }
+  return out
+}
+
+module.exports = { analyze, correctLeverArm, resample, welch, bandpass, fft }

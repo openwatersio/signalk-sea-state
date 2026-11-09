@@ -21,6 +21,16 @@ speed relative to the waves. Heights are not affected.
 Heave is read from the raw N2K stream because `@signalk/n2k-signalk` doesn't
 map PGN 127252 to `environment.heave` yet.
 
+## Sensor position
+
+A sensor away from the boat's centre of motion also rises and falls as the
+boat rolls and pitches; on a catamaran with the sensor in one hull this can
+be a large share of the measured heave in short, steep seas. Set the sensor's
+offsets (metres forward of the centre of motion and to starboard of the
+centreline) and the plugin uses roll and pitch (PGN 127257) from the same
+sensor to remove that motion before analysing. With both at 0, heave is used
+as reported.
+
 ## Validating against NOAA buoys
 
 `scripts/record.sh` (run by `scripts/sea-state-recorder.service`, a systemd

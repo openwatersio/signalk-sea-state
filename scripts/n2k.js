@@ -85,4 +85,12 @@ function heaveSamples(frames, src) {
     .filter((s) => typeof s.h === 'number')
 }
 
-module.exports = { PGN, parseLine, readLines, readLog, decode, heaveSamples }
+// Attitude samples for correctLeverArm(): [{ t, pitch, roll }]
+function attitudeSamples(frames, src) {
+  return frames
+    .filter((f) => f.pgn === PGN.attitude && (src === undefined || f.src === src))
+    .map((f) => ({ t: f.t, ...decode(f) }))
+    .filter((s) => typeof s.pitch === 'number' && typeof s.roll === 'number')
+}
+
+module.exports = { PGN, parseLine, readLines, readLog, decode, heaveSamples, attitudeSamples }

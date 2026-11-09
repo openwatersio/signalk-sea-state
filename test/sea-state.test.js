@@ -2,7 +2,31 @@ const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')
 const path = require('node:path')
-const { analyze } = require('../sea-state')
+const { analyze, correctLeverArm } = require('../sea-state')
+
+test('lever-arm correction removes motion from an off-centre sensor', () => {
+  // 1 m amplitude 8 s wave at the centre; sensor 3 m forward, 3 m to
+  // starboard; the boat rolls 10° at 5 s and pitches 5° at 7 s
+  const heave = []
+  const attitude = []
+  for (let i = 0; i < 6000; i++) {
+    const t = i / 10
+    const roll = (10 * Math.PI) / 180 * Math.sin((2 * Math.PI * t) / 5)
+    const pitch = (5 * Math.PI) / 180 * Math.sin((2 * Math.PI * t) / 7)
+    attitude.push({ t: t + 0.03, pitch, roll })
+    heave.push({ t, h: Math.sin((2 * Math.PI * t) / 8) + 3 * Math.sin(pitch) - 3 * Math.sin(roll) })
+  }
+  const raw = analyze(heave)
+  const fixed = analyze(correctLeverArm(heave, attitude, { forward: 3, starboard: 3 }))
+  assert.ok(raw.significantHeight > 3.1, `raw Hm0 ${raw.significantHeight}`)
+  assert.ok(Math.abs(fixed.significantHeight - 2.83) < 0.1, `corrected Hm0 ${fixed.significantHeight}`)
+  assert.ok(Math.abs(fixed.peakPeriod - 8) < 0.3, `Tp ${fixed.peakPeriod}`)
+})
+
+test('lever-arm correction is a no-op without offsets', () => {
+  const heave = [{ t: 0, h: 1 }]
+  assert.strictEqual(correctLeverArm(heave, []), heave)
+})
 
 test('sine wave with drift and jitter', () => {
   // 1 m amplitude (2 m crest-to-trough), 8 s period, plus a slow 90 s drift
