@@ -1,0 +1,48 @@
+{
+  "window": {
+    "start": "2026-11-09T00:56:00.000Z",
+    "end": "2026-11-09T01:26:00.000Z"
+  },
+  "boat": {
+    "latitude": 27.955251099999998,
+    "longitude": -80.2984515,
+    "sogKnots": 3.1,
+    "cogTrue": 166,
+    "headingMagnetic": 174
+  },
+  "buoys": [
+    {
+      "id": "41114",
+      "name": "Fort Pierce, FL (134)",
+      "distanceNm": 23.9,
+      "bearing": 169,
+      "time": "2026-11-09T01:26:00.000Z",
+      "WVHT": 0.9,
+      "DPD": 11,
+      "APD": 6.8,
+      "MWD": 69
+    },
+    {
+      "id": "41113",
+      "name": "Cape Canaveral Nearshore, FL (143)",
+      "distanceNm": 29.4,
+      "bearing": 335,
+      "time": "2026-11-09T01:26:00.000Z",
+      "WVHT": 0.7,
+      "DPD": 11,
+      "APD": 7.1,
+      "MWD": 78
+    },
+    {
+      "id": "41009",
+      "name": "CANAVERAL 20 NM East of Cape Canaveral, FL",
+      "distanceNm": 33.7,
+      "bearing": 10,
+      "time": "2026-11-09T01:20:00.000Z",
+      "WVHT": 1.4,
+      "DPD": 11,
+      "APD": 8,
+      "MWD": 60
+    }
+  ]
+}
