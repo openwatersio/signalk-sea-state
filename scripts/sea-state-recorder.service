@@ -1,0 +1,11 @@
+[Unit]
+Description=Record raw N2K heave/attitude/GPS for signalk-sea-state validation
+
+[Service]
+ExecStart=%h/code/signalk-sea-state/scripts/record.sh
+Restart=always
+RestartSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
