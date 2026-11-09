@@ -1,0 +1,20 @@
+{
+  "name": "signalk-sea-state",
+  "version": "0.1.0",
+  "description": "Wave height and period from a motion sensor's heave (NMEA 2000 PGN 127252)",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "sea-state.js"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-category-nmea-2000",
+    "signalk-category-weather"
+  ],
+  "author": "Brandon Keepers",
+  "license": "Apache-2.0"
+}
