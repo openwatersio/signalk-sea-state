@@ -7,25 +7,32 @@
 
 const { analyze } = require('./sea-state')
 
+// Display categories: without one the server falls back to the SI unit's
+// default, which shows heights in nautical miles and periods in hours.
+// 'base' keeps periods in plain seconds.
 const PATHS = {
   significantHeight: {
     path: 'environment.water.waveSignificantHeight',
     units: 'm',
+    category: 'length',
     description: 'Significant wave height (Hm0) from vessel heave'
   },
   peakPeriod: {
     path: 'environment.water.wavePeriod',
     units: 's',
+    category: 'base',
     description: 'Peak wave period from vessel heave (encounter period while underway)'
   },
   meanPeriod: {
     path: 'environment.water.waveZeroCrossingPeriod',
     units: 's',
+    category: 'base',
     description: 'Mean zero-crossing wave period (Tm02) from vessel heave (encounter period while underway)'
   },
   maxHeight: {
     path: 'environment.water.waveMaxHeight',
     units: 'm',
+    category: 'length',
     description: 'Largest individual wave, crest to trough, in the analysis window'
   }
 }
@@ -113,9 +120,9 @@ module.exports = function (app) {
     app.handleMessage(plugin.id, {
       updates: [
         {
-          meta: Object.values(PATHS).map(({ path, units, description }) => ({
+          meta: Object.values(PATHS).map(({ path, units, category, description }) => ({
             path,
-            value: { units, description }
+            value: { units, description, displayUnits: { category } }
           }))
         }
       ]
