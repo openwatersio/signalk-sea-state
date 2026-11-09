@@ -203,6 +203,37 @@ function analyze(samples, opts = {}) {
   }
 }
 
+// Short-period pitching and rolling: RMS angle in the 2–4 s band.
+//
+// Wave height misses short, steep chop. Its waves are small, but they make
+// the boat hobby-horse and slam, which is what makes a passage miserable.
+// The boat's own pitch and roll at 2–4 s measure that directly. In Cerulean's
+// 1 Hz history this band separated a rough head-sea day (99th percentile
+// pitch) from ordinary ones when wave height didn't.
+//
+// attitude: [{ t, pitch, roll }] in time order, radians. Returns RMS
+// radians, or undefined with too little data.
+function chop(attitude, opts = {}) {
+  const fs = opts.sampleRate ?? 10
+  const fLow = 1 / (opts.maxPeriod ?? 4)
+  const fHigh = 1 / (opts.minPeriod ?? 2)
+  const nseg = nextPow2((opts.segmentSeconds ?? 50) * fs)
+  const rms = (key) => {
+    const x = resample(attitude.map((a) => ({ t: a.t, h: a[key] })), fs, opts.maxGap ?? 2)
+    if (x.length < nseg * 2) return undefined
+    const { psd, df } = welch(x, fs, nseg)
+    let m0 = 0
+    for (let k = 0; k < psd.length; k++) {
+      const f = k * df
+      if (f >= fLow && f <= fHigh) m0 += psd[k] * df
+    }
+    return Math.sqrt(m0)
+  }
+  const pitch = rms('pitch')
+  const roll = rms('roll')
+  return pitch === undefined || roll === undefined ? undefined : { pitch, roll }
+}
+
 // Moves heave from the sensor to the boat's centre of motion.
 //
 // A sensor mounted away from the centre rises and falls as the boat pitches
@@ -241,4 +272,4 @@ function correctLeverArm(heave, attitude, { forward = 0, starboard = 0, maxGap =
   return out
 }
 
-module.exports = { analyze, correctLeverArm, resample, welch, bandpass, fft }
+module.exports = { analyze, chop, correctLeverArm, resample, welch, bandpass, fft }

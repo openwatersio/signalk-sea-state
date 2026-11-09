@@ -2,7 +2,25 @@ const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')
 const path = require('node:path')
-const { analyze, correctLeverArm } = require('../sea-state')
+const { analyze, chop, correctLeverArm } = require('../sea-state')
+
+test('chop measures 2–4 s pitch and roll and ignores swell', () => {
+  // pitch: 1° at 3 s (chop) plus 4° at 10 s (swell); roll: 2° at 10 s only
+  const d = Math.PI / 180
+  const attitude = []
+  for (let i = 0; i < 6000; i++) {
+    const t = i / 10
+    attitude.push({
+      t,
+      pitch: d * (Math.sin((2 * Math.PI * t) / 3) + 4 * Math.sin((2 * Math.PI * t) / 10)),
+      roll: 2 * d * Math.sin((2 * Math.PI * t) / 10)
+    })
+  }
+  const c = chop(attitude)
+  // RMS of a 1° sine is 0.707°
+  assert.ok(Math.abs(c.pitch / d - 0.707) < 0.05, `pitch ${c.pitch / d}°`)
+  assert.ok(c.roll / d < 0.05, `roll ${c.roll / d}°`)
+})
 
 test('lever-arm correction removes motion from an off-centre sensor', () => {
   // 1 m amplitude 8 s wave at the centre; sensor 3 m forward, 3 m to

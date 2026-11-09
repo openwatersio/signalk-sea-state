@@ -3,11 +3,12 @@
 // Heave is read from NMEA 2000 PGN 127252 on the server's raw N2K stream
 // (N2KAnalyzerOut), because @signalk/n2k-signalk does not map that PGN to
 // environment.heave yet. Samples are kept for a rolling window and analysed
-// every update interval; see sea-state.js for the method. If the sensor is
-// off the boat's centre, attitude (PGN 127257) from the same sensor is used
-// to take out the motion its position adds.
+// every update interval; see sea-state.js for the method. Attitude (PGN
+// 127257) from the same sensor gives the short-period pitch and roll
+// ("chop"), and, if the sensor is off the boat's centre, is used to take out
+// the motion its position adds to heave.
 
-const { analyze, correctLeverArm } = require('./sea-state')
+const { analyze, chop, correctLeverArm } = require('./sea-state')
 
 // Display categories: without one the server falls back to the SI unit's
 // default, which shows heights in nautical miles and periods in hours.
@@ -36,8 +37,22 @@ const PATHS = {
     units: 'm',
     category: 'length',
     description: 'Largest individual wave, crest to trough, in the analysis window'
+  },
+  chopPitch: {
+    path: 'environment.water.chop.pitch',
+    units: 'rad',
+    category: 'angle',
+    description: 'RMS pitch at 2–4 s periods: short, steep chop as the boat feels it'
+  },
+  chopRoll: {
+    path: 'environment.water.chop.roll',
+    units: 'rad',
+    category: 'angle',
+    description: 'RMS roll at 2–4 s periods: short, steep chop as the boat feels it'
   }
 }
+
+const deg = (rad) => ((rad * 180) / Math.PI).toFixed(2)
 
 module.exports = function (app) {
   const plugin = {
@@ -110,7 +125,7 @@ module.exports = function (app) {
     const updateMs = (options.updateSeconds || 60) * 1000
     let source = options.source ? String(options.source) : undefined
     const lever = { forward: options.sensorForward || 0, starboard: options.sensorStarboard || 0 }
-    const useAttitude = Boolean(lever.forward || lever.starboard)
+    const centre = Boolean(lever.forward || lever.starboard)
     samples = []
     attitude = []
 
@@ -122,7 +137,7 @@ module.exports = function (app) {
     }
 
     onN2K = (n2k) => {
-      if (n2k.pgn === 127257 && useAttitude && source) {
+      if (n2k.pgn === 127257 && source) {
         if (String(n2k.src) !== source && canNameOf(n2k.src) !== source) return
         const pitch = n2k.fields?.pitch ?? n2k.fields?.Pitch
         const roll = n2k.fields?.roll ?? n2k.fields?.Roll
@@ -173,10 +188,10 @@ module.exports = function (app) {
         app.setPluginStatus(`Collecting heave from ${source}: ${Math.floor(span / 60)} of ${minSec / 60} min`)
         return
       }
+      const acut = attitude.findIndex((a) => a.t >= samples[0].t - 1)
+      attitude = acut >= 0 ? attitude.slice(acut) : []
       let heave = samples
-      if (useAttitude) {
-        const acut = attitude.findIndex((a) => a.t >= samples[0].t - 1)
-        attitude = acut >= 0 ? attitude.slice(acut) : []
+      if (centre) {
         heave = correctLeverArm(samples, attitude, lever)
         if (heave.length < samples.length / 2) {
           app.setPluginStatus(`Waiting for attitude (PGN 127257) from ${source} to correct for sensor position`)
@@ -185,6 +200,11 @@ module.exports = function (app) {
       }
       const r = analyze(heave, { minPeriod: options.minPeriod, maxPeriod: options.maxPeriod })
       if (!r) return
+      const c = chop(attitude)
+      if (c) {
+        r.chopPitch = c.pitch
+        r.chopRoll = c.roll
+      }
       app.handleMessage(plugin.id, {
         updates: [
           {
@@ -198,7 +218,8 @@ module.exports = function (app) {
         `Hs ${r.significantHeight.toFixed(2)} m, Tp ${r.peakPeriod.toFixed(1)} s, ` +
           `Tz ${r.meanPeriod.toFixed(1)} s, Hmax ${r.maxHeight?.toFixed(2)} m ` +
           `(${Math.round(r.duration / 60)} min, ${r.waveCount} waves` +
-          `${useAttitude ? ', corrected for sensor position' : ''})`
+          `${centre ? ', corrected for sensor position' : ''})` +
+          (c ? `, chop pitch ${deg(c.pitch)}° roll ${deg(c.roll)}°` : '')
       )
     }
     timer = setInterval(update, updateMs)

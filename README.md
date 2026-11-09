@@ -11,9 +11,15 @@ Every minute it analyses the last 20 minutes of heave and publishes:
 | `environment.water.wavePeriod` | s | peak period |
 | `environment.water.waveZeroCrossingPeriod` | s | Tm02 |
 | `environment.water.waveMaxHeight` | m | largest single wave in the window |
+| `environment.water.chop.pitch` | rad | RMS pitch at 2–4 s periods |
+| `environment.water.chop.roll` | rad | RMS roll at 2–4 s periods |
 
 Names follow the Signal K Weather API's `water.waveSignificantHeight` /
 `water.wavePeriod`.
+
+Chop is the boat's own short-period pitching and rolling from the same
+sensor's attitude (PGN 127257). Wave height misses short, steep chop: the
+waves are small but make the boat hobby-horse and slam.
 
 Periods are encounter periods: underway they're Doppler shifted by the boat's
 speed relative to the waves. Heights are not affected.
