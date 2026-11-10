@@ -15,10 +15,10 @@ const { readLog, heaveSamples, attitudeSamples } = require('../scripts/n2k')
 const DIR = path.join(__dirname, 'fixtures')
 const HS_RATIO = [0.5, 2] // plugin Hs / buoy WVHT
 const TP_DIFF = 4 // |plugin Tp − buoy DPD|, seconds
-// Cerulean's Precision-9: forward starboard bilge, about 4 m aft of the bow
-// and 2.5 m off the centreline (Brandon's estimate, not yet measured); the
-// centre of motion is taken as mid-length, about 7.2 m aft of the bow.
-const SENSOR = { forward: 3.2, starboard: 2.5 }
+// Cerulean's Precision-9: forward starboard bilge, 4.5 m aft of the bow and
+// 2.5 m off the centreline (measured by Brandon); the centre of motion is
+// taken as mid-length, about 7.2 m aft of the bow.
+const SENSOR = { forward: 2.7, starboard: 2.5 }
 
 const fixtures = fs.existsSync(DIR)
   ? fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
