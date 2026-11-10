@@ -5,7 +5,9 @@
   "main": "index.js",
   "files": [
     "index.js",
-    "sea-state.js"
+    "sea-state.js",
+    "buoys.js",
+    "comparisons.js"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"

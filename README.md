@@ -37,6 +37,40 @@ centreline) and the plugin uses roll and pitch (PGN 127257) from the same
 sensor to remove that motion before analysing. With both at 0, heave is used
 as reported.
 
+## Comparing with buoys
+
+Turn on "Compare with nearby NOAA wave buoys" to see how the plugin's
+numbers compare with real wave buoys over time. The plugin keeps its latest
+result for each half hour, with the boat's position, speed and course. Once
+a result is an hour or more old (buoys post their reports late), it fetches
+the reports of NDBC wave buoys within the search radius (default 30 NM) and
+pairs the result with each buoy's report closest in time, within 20 minutes.
+Results with no buoy report after 3 hours are dropped.
+
+Only the requests to NDBC leave the boat: the station list once a day and
+each nearby buoy's last 5 days of reports (about 9 KB) at most every 30
+minutes. Pairs are appended to `comparisons.jsonl` in the plugin's data
+directory (`~/.signalk/plugin-config-data/signalk-sea-state/`), one JSON
+object per line: the plugin's Hs, Tp, Tz, Hmax and chop, the boat's position
+rounded to 0.01°, SOG and COG, the sensor offsets, and each buoy's id, name,
+distance, bearing, report time, WVHT, DPD, APD and MWD (metres, seconds,
+degrees, knots).
+
+The plugin status shows the number of comparisons and the median ratio of
+the plugin's Hs to the median WVHT of the buoys in range. The server also
+serves, under `/plugins/signalk-sea-state/`:
+
+| Route | |
+|---|---|
+| `GET comparisons` | all comparisons as JSON; `?since=2026-11-01T00:00Z` for recent ones |
+| `GET comparisons.csv` | the same as CSV, one row per buoy, for sharing |
+| `GET summary` | count, median Hs ratio, median Tp − DPD, comparisons per buoy |
+
+NDBC covers US waters and some partner networks; elsewhere nothing is
+found. Buoys in sheltered water or harbours are not filtered out yet, so a
+buoy behind a headland can make the plugin look high; check the per-buoy
+counts and distances.
+
 ## Validating against NOAA buoys
 
 `scripts/record.sh` (run by `scripts/sea-state-recorder.service`, a systemd
