@@ -10,8 +10,10 @@ on:
 # install scripts, not the tarball: `publish` ships whatever `build` packed.
 permissions: {}
 
+# One group for each tag, so a re-run can't overlap its own release. A shared
+# group would hold only one waiting run and cancel a release queued behind it.
 concurrency:
-  group: release
+  group: release-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 env:
