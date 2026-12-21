@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')
 const path = require('node:path')
-const { analyze, chop, correctLeverArm } = require('../sea-state')
+const { analyze, unwrap, chop, correctLeverArm } = require('../sea-state')
 
 test('chop measures 2–4 s pitch and roll and ignores swell', () => {
   // pitch: 1° at 3 s (chop) plus 4° at 10 s (swell); roll: 2° at 10 s only
@@ -90,4 +90,39 @@ test('recorded Precision-9 heave, 2026-11-08 off Sebastian FL', () => {
   // Open-Meteo at the time: 1.12 m, 10.5 s
   assert.ok(r.significantHeight > 0.95 && r.significantHeight < 1.3)
   assert.ok(r.peakPeriod > 8.5 && r.peakPeriod < 11.5)
+  assert.ok(r.motionRatio < 2, `motion ratio ${r.motionRatio}`)
+})
+
+test('unwrap keeps heave continuous across the int16 wrap', () => {
+  const raw = [327.5, 327.66, -327.6, -327.4, 327.6, 327.4, 0]
+  let prev
+  let offset = 0
+  const out = raw.map((h) => {
+    offset = unwrap(prev, h, offset)
+    prev = h
+    return Math.round((h + offset) * 100) / 100
+  })
+  assert.deepStrictEqual(out, [327.5, 327.66, 327.76, 327.96, 327.6, 327.4, 0])
+})
+
+// 1 m, 8 s waves with a slow drift on top, 10 Hz for 20 min
+function wavesWithDrift(drift) {
+  const samples = []
+  for (let i = 0; i < 12000; i++) {
+    const t = i / 10
+    samples.push({ t, h: 0.5 * Math.sin((2 * Math.PI * t) / 8) + drift(t) })
+  }
+  return samples
+}
+
+test('motion ratio passes real waves with slow drift', () => {
+  // the Precision-9 at anchor: ±25 m over several minutes
+  const r = analyze(wavesWithDrift((t) => 25 * Math.sin((2 * Math.PI * t) / 600)))
+  assert.ok(r.motionRatio < 1.5, `motion ratio ${r.motionRatio}`)
+})
+
+test('motion ratio flags heave that has run away', () => {
+  // the Precision-9 on 2026-12-10: swinging hundreds of metres every few minutes
+  const r = analyze(wavesWithDrift((t) => 300 * Math.sin((2 * Math.PI * t) / 300)))
+  assert.ok(r.motionRatio > 3, `motion ratio ${r.motionRatio}`)
 })

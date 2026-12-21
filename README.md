@@ -37,6 +37,20 @@ centreline) and the plugin uses roll and pitch (PGN 127257) from the same
 sensor to remove that motion before analysing. With both at 0, heave is used
 as reported.
 
+## Bad heave
+
+A Precision-9's heave is its own running estimate and can run away for
+hours or days, swinging tens to hundreds of metres over a few minutes. Past
+±327.67 m the PGN's 16-bit field wraps to the other end; the plugin unwraps
+it. Analysed as waves, a runaway shows up as a large swell with its peak
+pinned near the longest period counted.
+
+To catch it, the plugin compares how fast the heave actually moves (over
+1 s) with the vertical speed its waves in band account for (2π·√m2). Real
+motion gives about 1–1.5; on Cerulean a runaway gave 2.5 to 22. Above the
+limit (default 2) the wave values are cleared instead of published and the
+plugin status says why. Chop comes from attitude and is still published.
+
 ## Comparing with buoys
 
 Turn on "Compare with nearby NOAA wave buoys" to see how the plugin's

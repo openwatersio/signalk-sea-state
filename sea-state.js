@@ -192,6 +192,14 @@ function analyze(samples, opts = {}) {
   const heights = waves.map((w) => w.height).sort((a, b) => b - a)
   const third = heights.slice(0, Math.max(1, Math.floor(heights.length / 3)))
 
+  // How fast the heave really moves (over 1 s, above the 10 Hz noise) against
+  // the vertical speed the waves in band account for, 2π·√m2. Real motion
+  // gives about 1–1.5. A sensor whose heave has run away moves far faster
+  // than its waves, and its spectrum piles up at the long-period edge.
+  let v2 = 0
+  for (let k = fs; k < x.length; k++) v2 += (x[k] - x[k - fs]) ** 2
+  const motionRatio = Math.sqrt(v2 / (x.length - fs)) / (2 * Math.PI * Math.sqrt(m2))
+
   return {
     significantHeight: 4 * Math.sqrt(m0),
     peakPeriod: s4 > 0 ? s4 / fs4 : undefined,
@@ -199,7 +207,8 @@ function analyze(samples, opts = {}) {
     maxHeight: heights[0],
     h13: third.length ? third.reduce((s, v) => s + v, 0) / third.length : undefined,
     waveCount: waves.length,
-    duration: x.length / fs
+    duration: x.length / fs,
+    motionRatio
   }
 }
 
@@ -272,4 +281,17 @@ function correctLeverArm(heave, attitude, { forward = 0, starboard = 0, maxGap =
   return out
 }
 
-module.exports = { analyze, chop, correctLeverArm, resample, welch, bandpass, fft }
+// PGN 127252 carries heave as a signed 16-bit count of centimetres, so a
+// heave past ±327.67 m wraps to the other end. Returns the offset to add to
+// raw so the series stays continuous.
+const HEAVE_SPAN = 655.36
+
+function unwrap(prevRaw, raw, offset = 0) {
+  if (prevRaw === undefined) return offset
+  const d = raw - prevRaw
+  if (d > HEAVE_SPAN / 2) return offset - HEAVE_SPAN
+  if (d < -HEAVE_SPAN / 2) return offset + HEAVE_SPAN
+  return offset
+}
+
+module.exports = { analyze, unwrap, chop, correctLeverArm, resample, welch, bandpass, fft }

@@ -14,7 +14,7 @@
 
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { analyze, chop, correctLeverArm } = require('./sea-state')
+const { analyze, unwrap, chop, correctLeverArm } = require('./sea-state')
 const { createBuoys } = require('./buoys')
 const { remember, pair, summarize, toCSV, parseJSONL } = require('./comparisons')
 
@@ -76,6 +76,8 @@ module.exports = function (app) {
   let timer
   let compareTimer
   let samples = []
+  let lastRaw
+  let heaveOffset = 0
   let attitude = []
   let results = []
   let comparisonStatus = ''
@@ -143,6 +145,13 @@ module.exports = function (app) {
         description: 'Heave drift sits at 30 s and longer; keep this below that',
         default: 20
       },
+      maxMotionRatio: {
+        type: 'number',
+        title: 'Largest motion ratio accepted',
+        description:
+          'How fast the heave moves against the vertical speed its waves account for. Real motion gives about 1–1.5; a sensor whose heave has run away gives 3 to 30. Above this, wave values are cleared instead of published.',
+        default: 2
+      },
       sensorForward: {
         type: 'number',
         title: 'Sensor position forward of the centre of motion (m)',
@@ -179,6 +188,8 @@ module.exports = function (app) {
     const lever = { forward: options.sensorForward || 0, starboard: options.sensorStarboard || 0 }
     const centre = Boolean(lever.forward || lever.starboard)
     samples = []
+    lastRaw = undefined
+    heaveOffset = 0
     attitude = []
     results = []
     comparisonStatus = ''
@@ -211,7 +222,9 @@ module.exports = function (app) {
       if (String(n2k.src) !== source && canNameOf(n2k.src) !== source) return
       const t = (n2k.timestamp ? Date.parse(n2k.timestamp) : Date.now()) / 1000
       if (samples.length && t <= samples[samples.length - 1].t) return
-      samples.push({ t, h: heave })
+      heaveOffset = unwrap(lastRaw, heave, heaveOffset)
+      lastRaw = heave
+      samples.push({ t, h: heave + heaveOffset })
     }
     app.on('N2KAnalyzerOut', onN2K)
 
@@ -231,6 +244,8 @@ module.exports = function (app) {
       const last = samples[samples.length - 1]
       if (!last || now - last.t > 10) {
         samples = []
+        lastRaw = undefined
+        heaveOffset = 0
         attitude = []
         app.setPluginStatus('Waiting for heave (PGN 127252)')
         return
@@ -258,6 +273,28 @@ module.exports = function (app) {
       if (c) {
         r.chopPitch = c.pitch
         r.chopRoll = c.roll
+      }
+      const maxRatio = options.maxMotionRatio || 2
+      if (!(r.motionRatio <= maxRatio)) {
+        // the sensor's heave has run away: clear the wave values rather than
+        // publish them, but chop comes from attitude and is still good
+        app.handleMessage(plugin.id, {
+          updates: [
+            {
+              values: Object.entries(PATHS).map(([key, { path }]) => ({
+                path,
+                value: key.startsWith('chop') && Number.isFinite(r[key]) ? r[key] : null
+              }))
+            }
+          ]
+        })
+        app.setPluginStatus(
+          `Heave from ${source} is unreliable (motion ratio ${r.motionRatio.toFixed(1)}, limit ${maxRatio}); ` +
+            'wave values cleared' +
+            (c ? `, chop pitch ${deg(c.pitch)}° roll ${deg(c.roll)}°` : '') +
+            comparisonStatus
+        )
+        return
       }
       app.handleMessage(plugin.id, {
         updates: [
@@ -374,6 +411,8 @@ module.exports = function (app) {
     timer = undefined
     compareTimer = undefined
     samples = []
+    lastRaw = undefined
+    heaveOffset = 0
     attitude = []
     results = []
   }
