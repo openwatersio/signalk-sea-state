@@ -18,7 +18,7 @@
     "signalk-category-weather"
   ],
   "author": "Brandon Keepers",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "devDependencies": {
     "pkg-pr-new": "^0.0.96"
   },

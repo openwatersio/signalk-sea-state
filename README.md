@@ -94,4 +94,4 @@ To release, publish a GitHub release from the tip of `main` with a tag like `v1.
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)
