@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+# Each job gets only the permissions it needs. Dependency install scripts and
+# the build run in `build`, which holds no token that can publish or push;
+# `publish` and `version` run no project code. This keeps the tokens from
+# install scripts, not the tarball: `publish` ships whatever `build` packed.
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # The release's commit, which npm provenance names as the source. The tag
+      # can move; the commit can't.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the tag is the tip of main
+        run: |
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          [ "$main" = "$GITHUB_SHA" ] || { echo "::error::$TAG is $GITHUB_SHA but main is $main. Release from the tip of main."; exit 1; }
+
+      # No dependency cache: a poisoned cache would reach the release.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # A lower version would move npm's latest tag backwards, and a prerelease
+      # would need a tag of its own.
+      - name: Check the tag is a new version
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not a version like v1.2.3. Prereleases are not published."; exit 1; }
+          name=$(jq -r .name package.json)
+          latest=$(npm view "$name" version) || { echo "::error::Could not read $name from npm. Trusted publishing needs the package to exist there already."; exit 1; }
+          [ "$latest" != "${TAG#v}" ] && [ "$(printf '%s\n' "$latest" "${TAG#v}" | sort -V | tail -n1)" = "${TAG#v}" ] \
+            || { echo "::error::npm has $name $latest, and $TAG is not higher."; exit 1; }
+
+      - run: npm ci
+
+      - name: Set version from release tag
+        run: npm pkg set version="${TAG#v}"
+
+      # npm records gitHead only when it publishes a directory, and this
+      # publishes a tarball.
+      - name: Record the release's commit
+        run: npm pkg set gitHead="$GITHUB_SHA"
+
+      - run: npm test
+
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+
+      - name: Check the tarball holds every listed file
+        run: |
+          tar -tzf "$RUNNER_TEMP"/pack/*.tgz > "$RUNNER_TEMP/contents.txt"
+          for f in $(jq -r '.files[]' package.json); do
+            awk -v p="package/$f" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }' "$RUNNER_TEMP/contents.txt" \
+              || { echo "::error::$f is missing from the tarball"; exit 1; }
+          done
+          jq -e --arg v "${TAG#v}" --arg sha "$GITHUB_SHA" '.version == $v and .gitHead == $sha' <(tar -xzOf "$RUNNER_TEMP"/pack/*.tgz package/package.json)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+          # A re-run of this job replaces the tarball rather than failing.
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # npm trusted publishing (OIDC)
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+
+      # Only npm's version matters here, and this job has no checkout.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+
+      - name: Check npm supports trusted publishing
+        run: |
+          v=$(npm --version)
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$v" \
+            || { echo "::error::npm $v is older than 11.5.1, which trusted publishing needs"; exit 1; }
+
+      - run: npm publish ./*.tgz --provenance --ignore-scripts
+
+  version:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The current tip of main, not the release's commit, so this job can be
+      # re-run if main moved and the push was refused. The release tag stays on
+      # the commit that was published.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # A re-run for an older release leaves a newer version on main alone.
+      - name: Commit version bump
+        run: |
+          current=$(jq -r .version package.json)
+          if [ "$(printf '%s\n' "$current" "${TAG#v}" | sort -V | tail -n1)" = "$current" ]; then
+            echo "main is already at $current."
+            exit 0
+          fi
+          npm pkg set version="${TAG#v}"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git diff --quiet || git commit --no-verify -m "Bump version to ${TAG#v}" package.json package-lock.json
+          git push origin HEAD:main

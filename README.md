@@ -51,3 +51,9 @@ test fixture:
 
 `npm test` then compares the analysis of every fixture in `test/fixtures/`
 with the buoys' reported WVHT/DPD/APD.
+
+## Previews and releases
+
+Every push to `main`, and every pull request from a branch of this repository, is published to [pkg.pr.new](https://pkg.pr.new) so it can be installed on a Signal K server before it's released. The install command is in a comment on the pull request and in the Preview workflow's log. Pull requests from forks get no preview.
+
+To release, publish a GitHub release from the tip of `main` with a tag like `v1.2.3`, higher than the version on npm. The Release workflow publishes that version to npm, then commits the version number to `main`. If that commit fails after the publish, re-run the `version` job.

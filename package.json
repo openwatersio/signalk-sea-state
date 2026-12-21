@@ -16,5 +16,12 @@
     "signalk-category-weather"
   ],
   "author": "Brandon Keepers",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "pkg-pr-new": "^0.0.96"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openwatersio/signalk-sea-state.git"
+  }
 }
