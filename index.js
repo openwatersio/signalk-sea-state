@@ -7,8 +7,19 @@
 // 127257) from the same sensor gives the short-period pitch and roll
 // ("chop"), and, if the sensor is off the boat's centre, is used to take out
 // the motion its position adds to heave.
+//
+// With compareBuoys on, results are also paired with nearby NOAA NDBC wave
+// buoys' reports and kept in comparisons.jsonl in the plugin's data
+// directory; see comparisons.js.
 
+const fs = require('node:fs/promises')
+const path = require('node:path')
 const { analyze, chop, correctLeverArm } = require('./sea-state')
+const { createBuoys } = require('./buoys')
+const { remember, pair, summarize, toCSV, parseJSONL } = require('./comparisons')
+
+const COMPARE_MS = 15 * 60 * 1000
+const FRESH_MS = 5 * 60 * 1000 // position, SOG and COG older than this are ignored
 
 // Display categories: without one the server falls back to the SI unit's
 // default, which shows heights in nautical miles and periods in hours.
@@ -63,8 +74,37 @@ module.exports = function (app) {
 
   let onN2K
   let timer
+  let compareTimer
   let samples = []
   let attitude = []
+  let results = []
+  let comparisonStatus = ''
+
+  const comparisonsFile = () => path.join(app.getDataDirPath(), 'comparisons.jsonl')
+
+  async function readComparisons() {
+    try {
+      return parseJSONL(await fs.readFile(comparisonsFile(), 'utf8'))
+    } catch (e) {
+      if (e.code === 'ENOENT') return []
+      throw e
+    }
+  }
+
+  async function updateComparisonStatus() {
+    const s = summarize(await readComparisons())
+    comparisonStatus =
+      s.hsRatio === undefined
+        ? ''
+        : `, ${s.count} buoy comparison${s.count === 1 ? '' : 's'}: Hs ${s.hsRatio.toFixed(2)}× buoy median`
+  }
+
+  // A self value, unless its last update is older than FRESH_MS
+  const fresh = (p) => {
+    const v = app.getSelfPath(p)
+    if (!v || (v.timestamp && Date.now() - Date.parse(v.timestamp) > FRESH_MS)) return undefined
+    return v.value
+  }
 
   plugin.schema = {
     type: 'object',
@@ -115,6 +155,18 @@ module.exports = function (app) {
         title: 'Sensor position to starboard of the centreline (m)',
         description: 'Negative if to port',
         default: 0
+      },
+      compareBuoys: {
+        type: 'boolean',
+        title: 'Compare with nearby NOAA wave buoys',
+        description:
+          'Pairs results with the reports of NDBC wave buoys in range (US waters and some partners) and keeps them in the plugin’s data directory. Only the requests to NDBC leave the boat.',
+        default: false
+      },
+      buoyRadiusNm: {
+        type: 'number',
+        title: 'Buoy search radius (NM)',
+        default: 30
       }
     }
   }
@@ -128,6 +180,8 @@ module.exports = function (app) {
     const centre = Boolean(lever.forward || lever.starboard)
     samples = []
     attitude = []
+    results = []
+    comparisonStatus = ''
 
     const canNameOf = (src) => {
       for (const provider of Object.values(app.signalk.sources || {})) {
@@ -219,20 +273,109 @@ module.exports = function (app) {
           `Tz ${r.meanPeriod.toFixed(1)} s, Hmax ${r.maxHeight?.toFixed(2)} m ` +
           `(${Math.round(r.duration / 60)} min, ${r.waveCount} waves` +
           `${centre ? ', corrected for sensor position' : ''})` +
-          (c ? `, chop pitch ${deg(c.pitch)}° roll ${deg(c.roll)}°` : '')
+          (c ? `, chop pitch ${deg(c.pitch)}° roll ${deg(c.roll)}°` : '') +
+          comparisonStatus
       )
+      const position = options.compareBuoys && fresh('navigation.position')
+      if (Number.isFinite(position?.latitude) && Number.isFinite(position?.longitude)) {
+        results = remember(results, {
+          time: last.t,
+          Hs: r.significantHeight,
+          Tp: r.peakPeriod,
+          Tz: r.meanPeriod,
+          Hmax: r.maxHeight,
+          chopPitch: r.chopPitch,
+          chopRoll: r.chopRoll,
+          position: { latitude: position.latitude, longitude: position.longitude },
+          sog: fresh('navigation.speedOverGround'),
+          cog: fresh('navigation.courseOverGroundTrue')
+        })
+      }
     }
     timer = setInterval(update, updateMs)
     app.setPluginStatus('Waiting for heave (PGN 127252)')
+
+    if (options.compareBuoys) {
+      const buoys = createBuoys()
+      const radius = options.buoyRadiusNm || 30
+      let busy = false
+      // Network or disk trouble leaves the results in place for the next run
+      const compareWithBuoys = async () => {
+        if (busy) return
+        busy = true
+        try {
+          const batch = results
+          const { keep, comparisons } = await pair(
+            batch,
+            Date.now() / 1000,
+            (p) => buoys.waveBuoysNear(p, radius),
+            lever
+          )
+          if (comparisons.length) {
+            await fs.appendFile(comparisonsFile(), comparisons.map((x) => JSON.stringify(x) + '\n').join(''))
+            app.debug(`stored ${comparisons.length} buoy comparison(s)`)
+          }
+          results = results.filter((x) => !batch.includes(x) || keep.includes(x))
+          if (comparisons.length) await updateComparisonStatus()
+        } catch (e) {
+          app.debug(`buoy comparison: ${e.message}`)
+        } finally {
+          busy = false
+        }
+      }
+      compareTimer = setInterval(compareWithBuoys, COMPARE_MS)
+      updateComparisonStatus().catch((e) => app.debug(`buoy comparison: ${e.message}`))
+    }
+  }
+
+  // Mounted by the server under /plugins/signalk-sea-state
+  plugin.registerWithRouter = function (router) {
+    const since = (req) => {
+      if (!req.query.since) return -Infinity
+      const t = Date.parse(req.query.since)
+      if (Number.isNaN(t)) throw Object.assign(new Error('since must be an ISO 8601 time'), { status: 400 })
+      return t
+    }
+    const handle = (send) => async (req, res) => {
+      try {
+        const t = since(req)
+        send(
+          res,
+          (await readComparisons()).filter((c) => Date.parse(c.time) >= t)
+        )
+      } catch (e) {
+        res.status(e.status || 500).json({ error: e.message })
+      }
+    }
+    router.get(
+      '/comparisons',
+      handle((res, list) => res.json(list))
+    )
+    router.get(
+      '/comparisons.csv',
+      handle((res, list) =>
+        res
+          .type('text/csv')
+          .set('Content-Disposition', 'attachment; filename="sea-state-comparisons.csv"')
+          .send(toCSV(list))
+      )
+    )
+    router.get(
+      '/summary',
+      handle((res, list) => res.json(summarize(list)))
+    )
   }
 
   plugin.stop = function () {
     if (onN2K) app.removeListener('N2KAnalyzerOut', onN2K)
     clearInterval(timer)
+    clearInterval(compareTimer)
     onN2K = undefined
     timer = undefined
+    compareTimer = undefined
     samples = []
     attitude = []
+    results = []
   }
 
   return plugin

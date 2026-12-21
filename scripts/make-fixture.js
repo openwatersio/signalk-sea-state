@@ -18,6 +18,7 @@ const path = require('node:path')
 const zlib = require('node:zlib')
 const { PGN, parseLine, readLines, decode, heaveSamples } = require('./n2k')
 const { analyze } = require('../sea-state')
+const { createBuoys, distance, closestReport } = require('../buoys')
 
 const args = Object.fromEntries(
   process.argv.slice(2).flatMap((a, i, all) => (a.startsWith('--') ? [[a.slice(2), all[i + 1]]] : []))
@@ -53,61 +54,6 @@ const circularMean = (xs) => {
 }
 const deg = (r) => (r === undefined ? undefined : Math.round((r * 180) / Math.PI))
 
-function distanceNm(a, b) {
-  const lat = ((a.latitude + b.latitude) / 2) * (Math.PI / 180)
-  const dy = (b.latitude - a.latitude) * 60
-  const dx = (b.longitude - a.longitude) * 60 * Math.cos(lat)
-  return { nm: Math.hypot(dx, dy), bearing: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360 }
-}
-
-async function text(url) {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`${url}: ${res.status}`)
-  return res.text()
-}
-
-// realtime2/<id>.txt rows with wave data → [{ time, WVHT, DPD, APD, MWD }]
-function parseRealtime(txt) {
-  const lines = txt.split('\n')
-  const cols = lines[0].replace(/^#/, '').trim().split(/\s+/)
-  const num = (v) => (v === 'MM' || v === undefined ? undefined : Number(v))
-  return lines
-    .slice(2)
-    .map((l) => l.trim().split(/\s+/))
-    .filter((r) => r.length === cols.length)
-    .map((r) => {
-      const c = Object.fromEntries(cols.map((k, i) => [k, r[i]]))
-      return {
-        time: Date.UTC(c.YY, c.MM - 1, c.DD, c.hh, c.mm) / 1000,
-        WVHT: num(c.WVHT),
-        DPD: num(c.DPD),
-        APD: num(c.APD),
-        MWD: num(c.MWD)
-      }
-    })
-    .filter((r) => r.WVHT !== undefined)
-}
-
-async function nearbyBuoys(boat) {
-  const xml = await text('https://www.ndbc.noaa.gov/activestations.xml')
-  const stations = [...xml.matchAll(/<station ([^>]*?)\/?>/g)]
-    .map((m) => Object.fromEntries([...m[1].matchAll(/(\w+)="([^"]*)"/g)].map((a) => [a[1], a[2]])))
-    .map((s) => ({ ...s, ...distanceNm(boat, { latitude: Number(s.lat), longitude: Number(s.lon) }) }))
-    .filter((s) => s.nm <= RADIUS_NM)
-    .sort((a, b) => a.nm - b.nm)
-  const out = []
-  for (const s of stations) {
-    let rows
-    try {
-      rows = parseRealtime(await text(`https://www.ndbc.noaa.gov/data/realtime2/${s.id}.txt`))
-    } catch {
-      continue
-    }
-    if (rows.length) out.push({ station: s, rows })
-  }
-  return out
-}
-
 async function main() {
   // Boat position from the most recent minute of logs, to find buoys
   const now = Date.now() / 1000
@@ -116,7 +62,8 @@ async function main() {
   if (!pos.length) throw new Error('no position in logs near that time')
   const here = { latitude: median(pos.map((p) => p.latitude)), longitude: median(pos.map((p) => p.longitude)) }
 
-  const buoys = await nearbyBuoys(here)
+  // The 45-day files, so --time can reach back past the last 5 days
+  const buoys = await createBuoys().waveBuoysNear(here, RADIUS_NM, { days: 45 })
   if (!buoys.length) throw new Error(`no wave-reporting buoys within ${RADIUS_NM} NM`)
 
   // Pick the report time: given, or the latest one whose window the logs cover
@@ -151,9 +98,9 @@ async function main() {
 
   const reports = buoys
     .map(({ station, rows }) => {
-      const r = rows.reduce((best, x) => (Math.abs(x.time - end) < Math.abs(best.time - end) ? x : best))
+      const r = closestReport(rows, end)
       if (Math.abs(r.time - end) > 20 * 60) return undefined
-      const d = distanceNm(boat, { latitude: Number(station.lat), longitude: Number(station.lon) })
+      const d = distance(boat, station)
       return {
         id: station.id,
         name: station.name,
