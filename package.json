@@ -1,6 +1,6 @@
 {
   "name": "signalk-sea-state",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Wave height and period from a motion sensor's heave (NMEA 2000 PGN 127252)",
   "main": "index.js",
   "files": [
