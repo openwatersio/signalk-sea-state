@@ -51,6 +51,10 @@ motion gives about 1–1.5; on Cerulean a runaway gave 2.5 to 22. Above the
 limit (default 2) the wave values are cleared instead of published and the
 plugin status says why. Chop comes from attitude and is still published.
 
+In a flat calm the heave barely moves, its 1 cm steps and noise swamp the
+waves, and the ratio means nothing, so heave moving under 5 cm/s is never
+flagged. A runaway that slow can't fake more than about half a metre.
+
 ## Comparing with buoys
 
 Turn on "Compare with nearby NOAA wave buoys" to see how the plugin's

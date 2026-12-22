@@ -121,6 +121,18 @@ test('motion ratio passes real waves with slow drift', () => {
   assert.ok(r.motionRatio < 1.5, `motion ratio ${r.motionRatio}`)
 })
 
+test('motion speed is tiny in a flat calm', () => {
+  // 1 cm waves on 1 cm steps, as at anchor on 2026-12-22 03:50Z, when the
+  // ratio reached 2 from noise alone
+  const samples = []
+  for (let i = 0; i < 12000; i++) {
+    const t = i / 10
+    samples.push({ t, h: Math.round(100 * 0.01 * Math.sin((2 * Math.PI * t) / 15) + Math.random() - 0.5) / 100 })
+  }
+  const r = analyze(samples)
+  assert.ok(r.motionSpeed < 0.05, `motion speed ${r.motionSpeed}`)
+})
+
 test('motion ratio flags heave that has run away', () => {
   // the Precision-9 on 2026-12-10: swinging hundreds of metres every few minutes
   const r = analyze(wavesWithDrift((t) => 300 * Math.sin((2 * Math.PI * t) / 300)))

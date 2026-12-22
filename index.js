@@ -15,6 +15,8 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { analyze, unwrap, chop, correctLeverArm } = require('./sea-state')
+
+const MIN_MOTION_SPEED = 0.05 // m/s; see the motion ratio check below
 const { createBuoys } = require('./buoys')
 const { remember, pair, summarize, toCSV, parseJSONL } = require('./comparisons')
 
@@ -275,7 +277,10 @@ module.exports = function (app) {
         r.chopRoll = c.roll
       }
       const maxRatio = options.maxMotionRatio || 2
-      if (!(r.motionRatio <= maxRatio)) {
+      // In a flat calm the heave barely moves and its 1 cm steps and noise
+      // swamp the waves, so the ratio means nothing. Below 5 cm/s a runaway
+      // can't fake more than about half a metre of wave anyway.
+      if (r.motionSpeed > MIN_MOTION_SPEED && !(r.motionRatio <= maxRatio)) {
         // the sensor's heave has run away: clear the wave values rather than
         // publish them, but chop comes from attitude and is still good
         app.handleMessage(plugin.id, {

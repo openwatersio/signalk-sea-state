@@ -198,7 +198,8 @@ function analyze(samples, opts = {}) {
   // than its waves, and its spectrum piles up at the long-period edge.
   let v2 = 0
   for (let k = fs; k < x.length; k++) v2 += (x[k] - x[k - fs]) ** 2
-  const motionRatio = Math.sqrt(v2 / (x.length - fs)) / (2 * Math.PI * Math.sqrt(m2))
+  const motionSpeed = Math.sqrt(v2 / (x.length - fs))
+  const motionRatio = motionSpeed / (2 * Math.PI * Math.sqrt(m2))
 
   return {
     significantHeight: 4 * Math.sqrt(m0),
@@ -208,6 +209,7 @@ function analyze(samples, opts = {}) {
     h13: third.length ? third.reduce((s, v) => s + v, 0) / third.length : undefined,
     waveCount: waves.length,
     duration: x.length / fs,
+    motionSpeed,
     motionRatio
   }
 }
